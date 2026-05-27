@@ -22,6 +22,20 @@ option(PARAKEET_USE_SYSTEM_GGML   "parakeet: use system-installed GGML library" 
 option(PARAKEET_CCACHE            "parakeet: use ccache as compiler launcher if available"           ON)
 option(PARAKEET_GGML_LIB_PREFIX   "parakeet: rename bundled ggml libraries to libspeech-ggml-* (filename only; CMake target names and C symbols are unchanged). Prevents shared-library filename collisions with other ggml consumers in the same host process; the `speech-` prefix is shared with the rest of the QVAC speech stack (whisper, parakeet, chatterbox, supertonic, ...) so they vendor a single ggml file set. Has no effect when PARAKEET_USE_SYSTEM_GGML=ON." ON)
 
+set(PARAKEET_SANITIZE "" CACHE STRING
+    "parakeet: compiler sanitizers to enable for the whole build tree (semicolon list, e.g. 'address' or 'address;undefined' or 'leak' or 'thread'). Empty disables. Applied globally (libparakeet + bundled ggml + tests + executables) via add_compile_options/add_link_options, plus -fno-omit-frame-pointer -g and -O1 if no build type set, so stack traces and leak attribution are usable.")
+if (PARAKEET_SANITIZE)
+    foreach (_parakeet_sanitizer IN LISTS PARAKEET_SANITIZE)
+        add_compile_options(-fsanitize=${_parakeet_sanitizer})
+        add_link_options(-fsanitize=${_parakeet_sanitizer})
+    endforeach()
+    add_compile_options(-fno-omit-frame-pointer -g)
+    if (NOT CMAKE_BUILD_TYPE)
+        add_compile_options(-O1)
+    endif()
+    message(STATUS "parakeet: sanitizers enabled -> ${PARAKEET_SANITIZE}")
+endif()
+
 # ccache shaves ~30 % off iterative rebuild time on developer machines.
 # Opt-out via -DPARAKEET_CCACHE=OFF for clean reproducibility runs.
 # Scoped to parakeet's own targets via the helper below; ggml has
@@ -738,6 +752,60 @@ if (PARAKEET_BUILD_TESTS)
         EXE      test-decoder-determinism
         ARGS     "--model" "${_qvp_sf_q8_gguf}" "--wav" "${_qvp_diar_wav}"
         REQUIRES "${_qvp_sf_q8_gguf}" "${_qvp_diar_wav}")
+
+    add_executable(test-memory-lifecycle test/test_memory_lifecycle.cpp)
+    target_link_libraries(test-memory-lifecycle PRIVATE parakeet)
+    target_include_directories(test-memory-lifecycle PRIVATE include src ggml/include)
+    parakeet_apply_ccache(test-memory-lifecycle)
+    parakeet_register_test(test-memory-lifecycle-transcribe-ctc
+        LABEL    "memory"
+        EXE      test-memory-lifecycle
+        ARGS     "--model" "${_qvp_ctc_q8_gguf}" "--wav" "${_qvp_jfk_wav}"
+                 "--mode" "transcribe" "--cycles" "20"
+        REQUIRES "${_qvp_ctc_q8_gguf}" "${_qvp_jfk_wav}")
+    parakeet_register_test(test-memory-lifecycle-transcribe-tdt
+        LABEL    "memory"
+        EXE      test-memory-lifecycle
+        ARGS     "--model" "${_qvp_tdt_q8_gguf}" "--wav" "${_qvp_jfk_wav}"
+                 "--mode" "transcribe" "--cycles" "20"
+        REQUIRES "${_qvp_tdt_q8_gguf}" "${_qvp_jfk_wav}")
+    parakeet_register_test(test-memory-lifecycle-transcribe-eou
+        LABEL    "memory"
+        EXE      test-memory-lifecycle
+        ARGS     "--model" "${_qvp_eou_q8_gguf}" "--wav" "${_qvp_jfk_wav}"
+                 "--mode" "transcribe" "--cycles" "20"
+        REQUIRES "${_qvp_eou_q8_gguf}" "${_qvp_jfk_wav}")
+    parakeet_register_test(test-memory-lifecycle-diarize-sortformer
+        LABEL    "memory"
+        EXE      test-memory-lifecycle
+        ARGS     "--model" "${_qvp_sf_q8_gguf}" "--wav" "${_qvp_diar_wav}"
+                 "--mode" "diarize" "--cycles" "20"
+        REQUIRES "${_qvp_sf_q8_gguf}" "${_qvp_diar_wav}")
+    parakeet_register_test(test-memory-lifecycle-stream-ctc
+        LABEL    "memory"
+        EXE      test-memory-lifecycle
+        ARGS     "--model" "${_qvp_ctc_q8_gguf}" "--wav" "${_qvp_jfk_wav}"
+                 "--mode" "stream" "--cycles" "20"
+        REQUIRES "${_qvp_ctc_q8_gguf}" "${_qvp_jfk_wav}")
+    parakeet_register_test(test-memory-lifecycle-cancel-ctc
+        LABEL    "memory"
+        EXE      test-memory-lifecycle
+        ARGS     "--model" "${_qvp_ctc_q8_gguf}" "--wav" "${_qvp_jfk_wav}"
+                 "--mode" "cancel" "--cycles" "20"
+        REQUIRES "${_qvp_ctc_q8_gguf}" "${_qvp_jfk_wav}")
+    parakeet_register_test(test-memory-lifecycle-destroy-no-finalize-ctc
+        LABEL    "memory"
+        EXE      test-memory-lifecycle
+        ARGS     "--model" "${_qvp_ctc_q8_gguf}" "--wav" "${_qvp_jfk_wav}"
+                 "--mode" "destroy-no-finalize" "--cycles" "20"
+        REQUIRES "${_qvp_ctc_q8_gguf}" "${_qvp_jfk_wav}")
+    parakeet_register_test(test-memory-lifecycle-swap-ctc-tdt
+        LABEL    "memory"
+        EXE      test-memory-lifecycle
+        ARGS     "--model" "${_qvp_ctc_q8_gguf}" "--swap-model" "${_qvp_tdt_q8_gguf}"
+                 "--wav" "${_qvp_jfk_wav}"
+                 "--mode" "swap" "--cycles" "20"
+        REQUIRES "${_qvp_ctc_q8_gguf}" "${_qvp_tdt_q8_gguf}" "${_qvp_jfk_wav}")
 
     if (GGML_VULKAN)
         add_executable(test-vk-vs-cpu
